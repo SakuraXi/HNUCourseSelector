@@ -523,13 +523,35 @@ JSON.stringify({
   hasEnter: Array.from(document.querySelectorAll("span")).some(s => s.textContent.includes("进入选课"))
 })''';
 
-  /// 点击页面中的「进入选课」按钮
+  /// 点击页面中的「进入选课」按钮。
+  /// 页面可能有多个选课轮次——解析每行的起止时间，点击当前时间所在区间的轮次；
+  /// 无时间信息或均不匹配时退回点击最后一个。
   static const String _clickEnterJs = '''
 (() => {
-  const span = Array.from(document.querySelectorAll("span")).find(s => s.textContent.includes("进入选课"));
-  if (span) { span.click(); return "ok"; }
-  const btn = Array.from(document.querySelectorAll("a, button")).find(e => e.textContent.includes("进入选课"));
-  if (btn) { btn.click(); return "ok"; }
+  const now = Date.now();
+  const rangeOf = (text) => {
+    const m = text.match(/\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}/g) || [];
+    const t = (x) => new Date(x.replace(" ", "T")).getTime();
+    if (m.length >= 2) return [t(m[0]), t(m[1])];
+    if (m.length === 1) return [t(m[0]), Infinity];
+    return null;
+  };
+  // 行级：每个含"进入选课"的 tr，解析其时间区间
+  const cands = [];
+  for (const tr of document.querySelectorAll("tr")) {
+    if (!tr.textContent.includes("进入选课")) continue;
+    const link = Array.from(tr.querySelectorAll("span, a, button")).find(e => e.textContent.includes("进入选课"));
+    if (!link) continue;
+    cands.push({range: rangeOf(tr.textContent), link: link});
+  }
+  const active = cands.filter(c => c.range && now >= c.range[0] && now <= c.range[1]);
+  const target = active.length ? active[active.length - 1] : (cands.length ? cands[cands.length - 1] : null);
+  if (target) { target.link.click(); return "ok"; }
+  // 兜底：行级查找失败则全局匹配最后一个
+  const spans = Array.from(document.querySelectorAll("span")).filter(s => s.textContent.includes("进入选课"));
+  if (spans.length) { spans[spans.length - 1].click(); return "ok"; }
+  const btns = Array.from(document.querySelectorAll("a, button")).filter(e => e.textContent.includes("进入选课"));
+  if (btns.length) { btns[btns.length - 1].click(); return "ok"; }
   return "none";
 })()''';
 }

@@ -30,6 +30,7 @@ class ConfigStore {
   Future<File> _ensureFile(String name) async {
     if (_file != null && _file!.path.endsWith(name)) return _file!;
     final dir = await getApplicationSupportDirectory();
+    print(dir);
     final f = File('${dir.path}\\$name');
     return f;
   }

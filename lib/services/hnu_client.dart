@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:html/parser.dart' as html_parser;
 
 import '../models/course.dart';
@@ -305,7 +305,8 @@ class HnuClient {
         if (json is Map && json['message'] != null) msg = json['message'];
         if (json is Map && json['jg'] != null) msg = json['jg'];
       } catch (_) {}
-      final ok = msg.contains('成功');
+      // 「此课程已选」同样视为选课成功（标绿）
+      final ok = msg.contains('成功') || msg.contains('此课程已选');
       return (ok, msg);
     } catch (e) {
       return (false, e.toString());
@@ -485,7 +486,8 @@ class HnuClient {
         if (json is Map && json['jg'] != null) msg = json['jg'];
       } catch (_) {}
       if (msg.length > 120) msg = msg.substring(0, 120);
-      final ok = msg.contains('成功');
+      // 「此课程已选」同样视为选课成功（标绿）
+      final ok = msg.contains('成功') || msg.contains('此课程已选');
       return (ok, msg);
     } catch (e) {
       return (false, e.toString());
@@ -499,22 +501,67 @@ class HnuClient {
     return url;
   }
 
-  /// 在 xklc_list 页面中找到"进入选课"对应的链接
+  /// 在 xklc_list 页面中找到"进入选课"对应的链接。
+  /// 页面可能有多个选课轮次——解析每行的起止时间，返回当前时间所在区间的轮次；
+  /// 无时间信息或均不匹配时退回最后一个。
   String? _findEnterLink(String html) {
     final doc = html_parser.parse(html);
-    for (final a in doc.querySelectorAll('a')) {
-      final text = a.text.trim();
-      if (text.contains('进入选课')) {
-        final href = a.attributes['href'];
-        if (href != null && href.isNotEmpty && href != '#') return href;
-        // 链接可能包在 span 外层/内层，向上或向下找
-        final parent = a.parent;
-        if (parent != null) {
-          final ph = parent.attributes['href'];
-          if (ph != null && ph.isNotEmpty && ph != '#') return ph;
+    final now = DateTime.now();
+    final timeRe = RegExp(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}');
+
+    // 收集所有含"进入选课"的行及其链接
+    final cands = <({String href, DateTime? start, DateTime? end})>[];
+    for (final tr in doc.querySelectorAll('tr')) {
+      if (!tr.text.contains('进入选课')) continue;
+      String? href;
+      // 链接可能直接是 a，也可能包在 span 外层/内层
+      for (final a in tr.querySelectorAll('a')) {
+        final h = a.attributes['href'];
+        if (h != null && h.isNotEmpty && h != '#') {
+          href = h;
+          break;
         }
       }
+      if (href == null) {
+        for (final a in tr.querySelectorAll('a')) {
+          if (!a.text.contains('进入选课')) continue;
+          final h = a.attributes['href'];
+          if (h != null && h.isNotEmpty && h != '#') {
+            href = h;
+            break;
+          }
+          final p = a.parent?.attributes['href'];
+          if (p != null && p.isNotEmpty && p != '#') {
+            href = p;
+            break;
+          }
+        }
+      }
+      if (href == null) continue;
+      final times =
+          timeRe.allMatches(tr.text).map((m) => DateTime.parse(m.group(0)!));
+      cands.add((
+        href: href,
+        start: times.isEmpty ? null : times.first,
+        end: times.length >= 2 ? times.last : null,
+      ));
     }
+
+    if (cands.isNotEmpty) {
+      // 当前时间落在区间内（只给开始时间视为开始后一直有效）的轮次，取最后一个匹配
+      String? matched;
+      for (final c in cands) {
+        final s = c.start;
+        final e = c.end;
+        if (s == null) continue;
+        if (!now.isBefore(s) && (e == null || !now.isAfter(e))) {
+          matched = c.href;
+        }
+      }
+      return matched ?? cands.last.href;
+    }
+
+    // 兜底：全局扫描 xsxk 相关链接
     for (final a in doc.querySelectorAll('a')) {
       final href = a.attributes['href'] ?? '';
       if (href.contains('xsxk') && !href.contains('xklc_list')) return href;
